@@ -19,6 +19,9 @@ interface InspectionRecordDao {
     @Query("SELECT * FROM inspection_records ORDER BY recordedAt DESC, id DESC")
     fun observeAll(): Flow<List<InspectionRecord>>
 
+    @Query("SELECT * FROM inspection_records WHERE taskId = :taskId ORDER BY recordedAt DESC, id DESC")
+    fun observeByTaskId(taskId: String): Flow<List<InspectionRecord>>
+
     @Query(
         "SELECT * FROM inspection_records " +
             "WHERE id = :rootId OR rootIssueId = :rootId " +
