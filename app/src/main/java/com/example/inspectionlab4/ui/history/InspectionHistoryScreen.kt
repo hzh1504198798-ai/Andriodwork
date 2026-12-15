@@ -1,0 +1,91 @@
+package com.example.inspectionlab4.ui.history
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.inspectionlab4.data.db.InspectionRecordDao
+import com.example.inspectionlab4.data.db.photos
+import com.example.inspectionlab4.ui.inspection.PageHeading
+import com.example.inspectionlab4.ui.inspection.PhotoStrip
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun Long.formatTime(pattern: String): String =
+    SimpleDateFormat(pattern, Locale.SIMPLIFIED_CHINESE).format(Date(this))
+
+@Composable
+fun InspectionHistoryScreen(
+    dao: InspectionRecordDao,
+    onOpen: (Long) -> Unit,
+    onOpenTripTab: () -> Unit = {},
+) {
+    val records by remember(dao) { dao.observeAll() }.collectAsState(initial = null)
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item { Text("历史记录", style = MaterialTheme.typography.headlineMedium) }
+        val current = records
+        when {
+            current == null -> item { Text("正在读取历史记录") }
+            current.isEmpty() -> item { Text("暂无巡检记录") }
+            else -> current.groupBy { it.recordedAt.formatTime("yyyy年M月d日") }.forEach { (day, entries) ->
+                item(key = day) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(day, style = MaterialTheme.typography.titleMedium)
+                        AssistChip(onClick = onOpenTripTab, label = { Text("当天行程") })
+                    }
+                }
+                items(entries, key = { it.id }) { record ->
+                    Card(onClick = { onOpen(record.id) }, modifier = Modifier.fillMaxWidth().testTag("history_${record.id}")) {
+                        ListItem(
+                            headlineContent = { Text(record.deviceName) },
+                            supportingContent = { Text("${record.location} · ${record.photos().size} 张照片") },
+                            trailingContent = { Text("${record.recordedAt.formatTime("HH:mm")}  ›") },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun InspectionDetailScreen(dao: InspectionRecordDao, id: Long, onBack: () -> Unit) {
+    val record by remember(dao, id) { dao.observeById(id) }.collectAsState(initial = null)
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        PageHeading("巡检详情", onBack)
+        val item = record
+        if (item == null) {
+            Text("暂无此巡检记录")
+        } else {
+            Text(item.deviceName, style = MaterialTheme.typography.headlineSmall)
+            Text("时间  ${item.recordedAt.formatTime("yyyy年M月d日 HH:mm")}")
+            Text("地址  ${item.location}")
+            if (item.inspectorName.isNotBlank()) Text("巡检员  ${item.inspectorName}")
+            HorizontalDivider()
+            Text("现场照片", style = MaterialTheme.typography.titleMedium)
+            if (item.photos().isEmpty()) Text("暂无照片")
+            PhotoStrip(item.photos())
+            Text("备注", style = MaterialTheme.typography.titleMedium)
+            Text(item.note.ifBlank { "无备注" })
+        }
+    }
+}
