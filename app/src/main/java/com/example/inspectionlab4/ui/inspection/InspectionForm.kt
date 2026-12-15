@@ -28,8 +28,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.inspectionlab4.data.db.InspectionRecord
 import com.example.inspectionlab4.data.db.InspectionRecordDao
+import com.example.inspectionlab4.data.db.photos
 import com.example.inspectionlab4.data.model.DeviceChecklistTemplates
+import com.example.inspectionlab4.data.model.InspectionResultType
 import com.example.inspectionlab4.data.model.InspectionTask
+import com.example.inspectionlab4.data.model.RecheckTarget
 import com.example.inspectionlab4.data.prefs.InspectorNameStore
 import com.example.inspectionlab4.location.LocationTracker
 import kotlinx.coroutines.CancellationException
@@ -39,9 +42,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 private const val MAX_PHOTOS = 3
+
+private fun Long.formatFormTime(): String =
+    SimpleDateFormat("M月d日 HH:mm", Locale.SIMPLIFIED_CHINESE).format(Date(this))
 
 @Composable
 internal fun PageHeading(title: String, onBack: () -> Unit) {
@@ -57,21 +66,54 @@ fun InspectionForm(
     dao: InspectionRecordDao,
     onBack: () -> Unit,
     onSaved: (Long) -> Unit,
+    recheckTarget: RecheckTarget? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var note by rememberSaveable(task.id) { mutableStateOf("") }
-    var address by rememberSaveable(task.id) { mutableStateOf(task.location) }
+    val stateKey = "${task.id}_${recheckTarget?.parentRecordId ?: "new"}"
+
+    var note by rememberSaveable(stateKey) { mutableStateOf("") }
+    var address by rememberSaveable(stateKey) { mutableStateOf(task.location) }
     val storedInspector by remember(context) { InspectorNameStore.observe(context) }
         .collectAsState(initial = "")
-    var enteredInspector by rememberSaveable(task.id) { mutableStateOf<String?>(null) }
+    var enteredInspector by rememberSaveable(stateKey) { mutableStateOf<String?>(null) }
     val inspector = enteredInspector ?: storedInspector
-    var photos by rememberSaveable(task.id) { mutableStateOf(arrayListOf<String>()) }
+
+    val resultOptions = remember(recheckTarget) {
+        if (recheckTarget == null) {
+            listOf(InspectionResultType.NORMAL, InspectionResultType.ABNORMAL)
+        } else {
+            listOf(InspectionResultType.RECHECK_RESOLVED, InspectionResultType.RECHECK_STILL_ABNORMAL)
+        }
+    }
+    var selectedResultName by rememberSaveable(stateKey) {
+        mutableStateOf(resultOptions.first().name)
+    }
+    val selectedResult = InspectionResultType.entries.firstOrNull { it.name == selectedResultName }
+        ?: resultOptions.first()
+
+    val checklistItems = remember(task.deviceName) { DeviceChecklistTemplates.templatesFor(task.deviceName) }
+    var checkedItems by rememberSaveable(stateKey) {
+        mutableStateOf(ArrayList(checklistItems))
+    }
+
+    var photos by rememberSaveable(stateKey) { mutableStateOf(arrayListOf<String>()) }
     var cameraOpen by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    val checklistItems = remember(task.deviceName) { DeviceChecklistTemplates.templatesFor(task.deviceName) }
     val remaining = (MAX_PHOTOS - photos.size).coerceAtLeast(0)
+
+    val rootIssueRecord by remember(dao, recheckTarget?.rootIssueId) {
+        if (recheckTarget != null) dao.observeById(recheckTarget.rootIssueId)
+        else kotlinx.coroutines.flow.flowOf(null)
+    }.collectAsState(initial = null)
+    val previousRecheckRecord by remember(dao, recheckTarget?.parentRecordId, recheckTarget?.rootIssueId) {
+        if (recheckTarget != null && recheckTarget.parentRecordId != recheckTarget.rootIssueId) {
+            dao.observeById(recheckTarget.parentRecordId)
+        } else {
+            kotlinx.coroutines.flow.flowOf(null)
+        }
+    }.collectAsState(initial = null)
 
     fun addPhotos(sources: List<() -> InputStream?>) {
         if (busy || remaining == 0 || sources.isEmpty()) return
@@ -131,13 +173,75 @@ fun InspectionForm(
         Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        PageHeading("填写巡检", discard)
+        PageHeading(if (recheckTarget != null) "异常复查" else "填写巡检", discard)
         Text(task.deviceName, style = MaterialTheme.typography.titleLarge)
-        Text(
-            "检查模板预览：${checklistItems.joinToString(" · ")}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+
+        if (recheckTarget != null) {
+            RecheckReferenceCard(
+                rootRecord = rootIssueRecord,
+                previousRecord = previousRecheckRecord,
+                recheckCount = recheckTarget.recheckCount,
+            )
+        }
+
+        Text("巡检结论", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            resultOptions.forEach { option ->
+                val isAbnormalOption = option == InspectionResultType.ABNORMAL ||
+                    option == InspectionResultType.RECHECK_STILL_ABNORMAL
+                FilterChip(
+                    selected = selectedResult == option,
+                    enabled = !busy,
+                    onClick = { selectedResultName = option.name },
+                    label = { Text(option.label) },
+                    colors = if (isAbnormalOption) {
+                        FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    } else {
+                        FilterChipDefaults.filterChipColors()
+                    },
+                    modifier = Modifier.testTag("result_${option.name}"),
+                )
+            }
+        }
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("设备检查清单（按设备类型匹配）", style = MaterialTheme.typography.titleSmall)
+                checklistItems.forEach { item ->
+                    val checked = item in checkedItems
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !busy) {
+                                checkedItems = if (checked) {
+                                    ArrayList(checkedItems - item)
+                                } else {
+                                    ArrayList(checkedItems + item)
+                                }
+                            }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            enabled = !busy,
+                            onCheckedChange = { isNowChecked ->
+                                checkedItems = if (isNowChecked) {
+                                    if (item in checkedItems) checkedItems else ArrayList(checkedItems + item)
+                                } else {
+                                    ArrayList(checkedItems - item)
+                                }
+                            },
+                        )
+                        Text(item, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("现场照片", style = MaterialTheme.typography.titleMedium)
             Text("${photos.size} / $MAX_PHOTOS", Modifier.testTag("photo_count"))
@@ -174,7 +278,7 @@ fun InspectionForm(
             { note = it },
             Modifier.fillMaxWidth().testTag("note"),
             enabled = !busy,
-            label = { Text("备注") },
+            label = { Text(if (recheckTarget != null) "复查说明与处理措施" else "备注") },
             minLines = 2,
             maxLines = 4,
         )
@@ -196,9 +300,10 @@ fun InspectionForm(
         )
         val cachedLocation = remember(context) { LocationTracker.getLastKnownWgs84(context) }
         Text(
-            if (cachedLocation == null) "GPS 定位 · 待武建志接入 LocationTracker"
+            if (cachedLocation == null) "GPS 定位 · 可选坐标（待轨迹模块接入）"
             else "GPS 坐标：${"%.5f".format(cachedLocation.first)}, ${"%.5f".format(cachedLocation.second)}",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
         )
         message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
@@ -211,6 +316,9 @@ fun InspectionForm(
                         val inspectorName = enteredInspector?.trim()
                             ?: InspectorNameStore.observe(context).first()
                         val point = LocationTracker.getLastKnownWgs84(context)
+                        val summary = checklistItems.joinToString("\n") { item ->
+                            if (item in checkedItems) "[✓] $item" else "[×] $item"
+                        }
                         val recordId = dao.insert(
                             InspectionRecord(
                                 taskId = task.id,
@@ -219,6 +327,10 @@ fun InspectionForm(
                                 inspectorName = inspectorName,
                                 note = note.trim(),
                                 photoNames = photos.joinToString("\n"),
+                                resultType = selectedResult.name,
+                                rootIssueId = recheckTarget?.rootIssueId,
+                                parentRecordId = recheckTarget?.parentRecordId,
+                                checklistSummary = summary,
                                 latitude = point?.first,
                                 longitude = point?.second,
                             ),
@@ -233,7 +345,46 @@ fun InspectionForm(
                     }
                 }
             },
-        ) { Text("保存巡检记录") }
+        ) { Text(if (recheckTarget != null) "提交复查记录" else "保存巡检记录") }
+    }
+}
+
+@Composable
+private fun RecheckReferenceCard(
+    rootRecord: InspectionRecord?,
+    previousRecord: InspectionRecord?,
+    recheckCount: Int,
+) {
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                if (recheckCount == 0) "原始异常证据参考" else "原始异常证据参考（已复查 $recheckCount 次）",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            if (rootRecord == null) {
+                Text("正在加载原始异常记录…", style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text("上报人：${rootRecord.inspectorName} · ${rootRecord.recordedAt.formatFormTime()}", style = MaterialTheme.typography.bodySmall)
+                if (rootRecord.checklistSummary.isNotBlank()) {
+                    Text(rootRecord.checklistSummary, style = MaterialTheme.typography.bodySmall)
+                }
+                Text("原备注：${rootRecord.note.ifBlank { "无备注" }}", style = MaterialTheme.typography.bodyMedium)
+                if (rootRecord.photos().isNotEmpty()) {
+                    PhotoStrip(rootRecord.photos())
+                }
+            }
+            if (previousRecord != null) {
+                HorizontalDivider()
+                Text(
+                    "上次复查：${previousRecord.inspectorName}（${previousRecord.recordedAt.formatFormTime()}）· ${previousRecord.note.ifBlank { "无备注" }}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
     }
 }
 
