@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="CampusInspect-TestRoute" xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata>
+    <name>Campus Inspection Route (With Simulated Outlier)</name>
+  </metadata>
+  <trk>
+    <name>Campus Patrol A203 to B305</name>
+    <trkseg>
+      <trkpt lat="28.19120" lon="112.94280"><ele>62.0</ele><time>2026-12-16T09:00:00Z</time></trkpt>
+      <trkpt lat="28.19132" lon="112.94292"><ele>62.0</ele><time>2026-12-16T09:00:05Z</time></trkpt>
+      <trkpt lat="28.19145" lon="112.94305"><ele>62.0</ele><time>2026-12-16T09:00:10Z</time></trkpt>
+      <trkpt lat="28.19160" lon="112.94318"><ele>63.0</ele><time>2026-12-16T09:00:15Z</time></trkpt>
+      <trkpt lat="28.19178" lon="112.94330"><ele>63.0</ele><time>2026-12-16T09:00:20Z</time></trkpt>
+      <trkpt lat="28.19195" lon="112.94342"><ele>63.0</ele><time>2026-12-16T09:00:25Z</time></trkpt>
+      <trkpt lat="28.19212" lon="112.94355"><ele>64.0</ele><time>2026-12-16T09:00:30Z</time></trkpt>
+      <!-- 故意插入的 250 米瞬时漂移跳点（5秒内跳变 >12m/s），用于验证 TrackFilter 第四级速度跳点过滤 -->
+      <trkpt lat="28.19450" lon="112.94620"><ele>64.0</ele><time>2026-12-16T09:00:35Z</time></trkpt>
+      <trkpt lat="28.19230" lon="112.94368"><ele>64.0</ele><time>2026-12-16T09:00:40Z</time></trkpt>
+      <trkpt lat="28.19248" lon="112.94382"><ele>64.0</ele><time>2026-12-16T09:00:45Z</time></trkpt>
+      <trkpt lat="28.19266" lon="112.94396"><ele>65.0</ele><time>2026-12-16T09:00:50Z</time></trkpt>
+      <trkpt lat="28.19285" lon="112.94412"><ele>65.0</ele><time>2026-12-16T09:00:55Z</time></trkpt>
+      <trkpt lat="28.19305" lon="112.94428"><ele>65.0</ele><time>2026-12-16T09:01:00Z</time></trkpt>
+      <trkpt lat="28.19324" lon="112.94445"><ele>65.0</ele><time>2026-12-16T09:01:05Z</time></trkpt>
+      <trkpt lat="28.19342" lon="112.94462"><ele>66.0</ele><time>2026-12-16T09:01:10Z</time></trkpt>
+      <trkpt lat="28.19360" lon="112.94480"><ele>66.0</ele><time>2026-12-16T09:01:15Z</time></trkpt>
+      <trkpt lat="28.19378" lon="112.94498"><ele>66.0</ele><time>2026-12-16T09:01:20Z</time></trkpt>
+      <trkpt lat="28.19396" lon="112.94516"><ele>66.0</ele><time>2026-12-16T09:01:25Z</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>
