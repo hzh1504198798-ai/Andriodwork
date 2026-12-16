@@ -31,6 +31,29 @@ enum class InspectionResultType(val label: String) {
     RECHECK_STILL_ABNORMAL("复查-仍异常"),
 }
 
+fun String.toResultType(): InspectionResultType =
+    InspectionResultType.entries.firstOrNull { it.name == this } ?: InspectionResultType.NORMAL
+
+enum class TaskFilter(val label: String) {
+    ALL("全部"),
+    PENDING("待巡检"),
+    ABNORMAL("异常待复查"),
+}
+
+enum class HistoryTab(val label: String) {
+    ALL("全部记录"),
+    PENDING_RECHECK("待复查"),
+}
+
+data class RecheckTarget(
+    val rootIssueId: Long,
+    val parentRecordId: Long,
+    val taskId: String,
+    val deviceName: String,
+    val location: String,
+    val recheckCount: Int,
+)
+
 enum class AppTab(val label: String, val iconText: String) {
     INSPECTION("巡检", "▤"),
     HISTORY("历史", "◷"),

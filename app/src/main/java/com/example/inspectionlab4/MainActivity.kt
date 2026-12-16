@@ -21,6 +21,8 @@ import com.example.inspectionlab4.data.db.InspectionRecordDao
 import com.example.inspectionlab4.data.db.InspectionTripDao
 import com.example.inspectionlab4.data.model.AppTab
 import com.example.inspectionlab4.data.model.InspectionTask
+import com.example.inspectionlab4.data.model.IssueTracker
+import com.example.inspectionlab4.data.model.RecheckTarget
 import com.example.inspectionlab4.data.network.checkHealth
 import com.example.inspectionlab4.ui.history.InspectionDetailScreen
 import com.example.inspectionlab4.ui.history.InspectionHistoryScreen
@@ -51,6 +53,31 @@ private val taskSaver = Saver<InspectionTask?, ArrayList<String>>(
     restore = { InspectionTask(it[0], it[1], it[2], it[3]) },
 )
 
+private val recheckTargetSaver = Saver<RecheckTarget?, ArrayList<String>>(
+    save = { target ->
+        target?.let {
+            arrayListOf(
+                it.rootIssueId.toString(),
+                it.parentRecordId.toString(),
+                it.taskId,
+                it.deviceName,
+                it.location,
+                it.recheckCount.toString(),
+            )
+        }
+    },
+    restore = {
+        RecheckTarget(
+            rootIssueId = it[0].toLong(),
+            parentRecordId = it[1].toLong(),
+            taskId = it[2],
+            deviceName = it[3],
+            location = it[4],
+            recheckCount = it[5].toInt(),
+        )
+    },
+)
+
 @Composable
 fun InspectionApp(
     recordDao: InspectionRecordDao,
@@ -60,18 +87,54 @@ fun InspectionApp(
     val controller = remember(scope) { InspectionController(scope) }
     var currentTab by rememberSaveable { mutableStateOf(AppTab.INSPECTION) }
     var selectedTask by rememberSaveable(stateSaver = taskSaver) { mutableStateOf<InspectionTask?>(null) }
+    var recheckTarget by rememberSaveable(stateSaver = recheckTargetSaver) { mutableStateOf<RecheckTarget?>(null) }
     var detailId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val checkInRecords by remember(recordDao) { recordDao.observeWithLocation() }
+
+    val allRecords by remember(recordDao) { recordDao.observeAll() }
         .collectAsState(initial = emptyList())
+    val pendingCount = remember(allRecords) { IssueTracker.computePendingIssues(allRecords).size }
+    val checkInRecords = remember(allRecords) {
+        allRecords.filter { it.latitude != null && it.longitude != null }
+    }
+
+    val startRecheck: (RecheckTarget) -> Unit = { target ->
+        detailId = null
+        selectedTask = null
+        recheckTarget = target
+    }
 
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding().fillMaxSize()) {
             val activeDetailId = detailId
+            val activeRecheck = recheckTarget
             val activeTask = selectedTask
             when {
                 activeDetailId != null -> {
                     BackHandler { detailId = null }
-                    InspectionDetailScreen(recordDao, activeDetailId) { detailId = null }
+                    InspectionDetailScreen(
+                        dao = recordDao,
+                        id = activeDetailId,
+                        onBack = { detailId = null },
+                        onStartRecheck = startRecheck,
+                    )
+                }
+                activeRecheck != null -> {
+                    InspectionForm(
+                        task = InspectionTask(
+                            id = activeRecheck.taskId,
+                            deviceName = activeRecheck.deviceName,
+                            location = activeRecheck.location,
+                            status = "异常待复查",
+                        ),
+                        dao = recordDao,
+                        recheckTarget = activeRecheck,
+                        onBack = { recheckTarget = null },
+                        onSaved = { id ->
+                            currentTab = AppTab.HISTORY
+                            recheckTarget = null
+                            detailId = id
+                        },
+                    )
                 }
                 activeTask != null -> {
                     InspectionForm(
@@ -101,6 +164,7 @@ fun InspectionApp(
                                 dao = recordDao,
                                 onOpen = { detailId = it },
                                 onOpenTripTab = { currentTab = AppTab.TRIP },
+                                onStartRecheck = startRecheck,
                             )
                             AppTab.TRIP -> InspectionTripScreen(
                                 tripDao = tripDao,
@@ -112,11 +176,16 @@ fun InspectionApp(
                     }
                     NavigationBar {
                         AppTab.entries.forEach { tab ->
+                            val label = if (tab == AppTab.HISTORY && pendingCount > 0) {
+                                "${tab.label}($pendingCount)"
+                            } else {
+                                tab.label
+                            }
                             NavigationBarItem(
                                 selected = currentTab == tab,
                                 onClick = { currentTab = tab },
                                 icon = { Text(tab.iconText) },
-                                label = { Text(tab.label) },
+                                label = { Text(label) },
                             )
                         }
                     }
