@@ -1,5 +1,15 @@
 # 智巡校园（CampusInspect）—— 校园设备巡检与轨迹核验 App
 
+**Android · Kotlin · Gradle**
+
+[环境要求](#环境要求) · [运行步骤](#从零复现与运行) · [项目分工](#三人分支分工约定)
+
+| 目录 | 用途 |
+| --- | --- |
+| [`app/`](app/) | Android 应用 |
+| [`backend/`](backend/) | 服务端代码 |
+| [`docs/`](docs/) | 项目文档 |
+
 基于课程实验一至七与《第7次课_location-and-map》体系构建的 Kotlin + Jetpack Compose 三人协作课程大作业工程。
 
 ## 环境要求
