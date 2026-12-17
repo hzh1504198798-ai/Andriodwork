@@ -8,14 +8,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.example.inspectionlab4.ui.theme.CampusColors
+import com.example.inspectionlab4.ui.theme.CampusIcon
+import com.example.inspectionlab4.ui.theme.CampusIconKind
 import com.example.inspectionlab4.data.db.InspectionDatabase
 import com.example.inspectionlab4.data.db.InspectionRecordDao
 import com.example.inspectionlab4.data.db.InspectionTripDao
@@ -24,6 +32,7 @@ import com.example.inspectionlab4.data.model.InspectionTask
 import com.example.inspectionlab4.data.model.IssueTracker
 import com.example.inspectionlab4.data.model.RecheckTarget
 import com.example.inspectionlab4.data.network.checkHealth
+import com.example.inspectionlab4.location.ObserveGpsUpdates
 import com.example.inspectionlab4.ui.history.InspectionDetailScreen
 import com.example.inspectionlab4.ui.history.InspectionHistoryScreen
 import com.example.inspectionlab4.ui.inspection.InspectionController
@@ -31,6 +40,7 @@ import com.example.inspectionlab4.ui.inspection.InspectionForm
 import com.example.inspectionlab4.ui.inspection.InspectionScreen
 import com.example.inspectionlab4.ui.settings.SettingsScreen
 import com.example.inspectionlab4.ui.theme.InspectionTheme
+import com.example.inspectionlab4.ui.trip.InspectionTripRecorder
 import com.example.inspectionlab4.ui.trip.InspectionTripScreen
 
 class MainActivity : ComponentActivity() {
@@ -85,6 +95,13 @@ fun InspectionApp(
 ) {
     val scope = rememberCoroutineScope()
     val controller = remember(scope) { InspectionController(scope) }
+    val tripRecorder = remember { InspectionTripRecorder() }
+    ObserveGpsUpdates(
+        enabled = tripRecorder.recording,
+        onSample = tripRecorder::accept,
+        onError = { tripRecorder.message = it },
+    )
+    val liveTripLocation = tripRecorder.points.lastOrNull()?.let { it.latitude to it.longitude }
     var currentTab by rememberSaveable { mutableStateOf(AppTab.INSPECTION) }
     var selectedTask by rememberSaveable(stateSaver = taskSaver) { mutableStateOf<InspectionTask?>(null) }
     var recheckTarget by rememberSaveable(stateSaver = recheckTargetSaver) { mutableStateOf<RecheckTarget?>(null) }
@@ -128,6 +145,7 @@ fun InspectionApp(
                         ),
                         dao = recordDao,
                         recheckTarget = activeRecheck,
+                        liveTripLocation = liveTripLocation,
                         onBack = { recheckTarget = null },
                         onSaved = { id ->
                             currentTab = AppTab.HISTORY
@@ -140,6 +158,7 @@ fun InspectionApp(
                     InspectionForm(
                         task = activeTask,
                         dao = recordDao,
+                        liveTripLocation = liveTripLocation,
                         onBack = { selectedTask = null },
                         onSaved = { id ->
                             currentTab = AppTab.HISTORY
@@ -170,22 +189,53 @@ fun InspectionApp(
                                 tripDao = tripDao,
                                 checkInRecords = checkInRecords,
                                 onOpenRecordDetail = { detailId = it },
+                                recorder = tripRecorder,
                             )
                             AppTab.SETTINGS -> SettingsScreen(onTestHealth = ::checkHealth)
                         }
                     }
-                    NavigationBar {
+                    HorizontalDivider(color = CampusColors.CardBorder, thickness = 1.dp)
+                    val activeAccent = if (currentTab == AppTab.SETTINGS) {
+                        CampusColors.WarmOrange
+                    } else {
+                        CampusColors.BluePrimary
+                    }
+                    NavigationBar(
+                        containerColor = Color.White,
+                        tonalElevation = 0.dp,
+                    ) {
                         AppTab.entries.forEach { tab ->
-                            val label = if (tab == AppTab.HISTORY && pendingCount > 0) {
-                                "${tab.label}($pendingCount)"
-                            } else {
-                                tab.label
+                            val label = when {
+                                tab == AppTab.HISTORY && pendingCount > 0 -> "${tab.label}($pendingCount)"
+                                tab == AppTab.TRIP && tripRecorder.recording -> "${tab.label}●"
+                                else -> tab.label
                             }
+                            val tabIcon = when (tab) {
+                                AppTab.INSPECTION -> CampusIconKind.HOME
+                                AppTab.HISTORY -> CampusIconKind.LIST
+                                AppTab.TRIP -> CampusIconKind.LOCATION
+                                AppTab.SETTINGS -> CampusIconKind.SETTINGS
+                            }
+                            val selected = currentTab == tab
                             NavigationBarItem(
-                                selected = currentTab == tab,
+                                selected = selected,
                                 onClick = { currentTab = tab },
-                                icon = { Text(tab.iconText) },
+                                icon = {
+                                    CampusIcon(
+                                        kind = tabIcon,
+                                        tint = if (selected) activeAccent else CampusColors.TextMuted,
+                                        modifier = Modifier.size(22.dp),
+                                        contentDescription = tab.label,
+                                    )
+                                },
                                 label = { Text(label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = activeAccent,
+                                    selectedTextColor = activeAccent,
+                                    indicatorColor = activeAccent.copy(alpha = 0.12f),
+                                    unselectedIconColor = CampusColors.TextMuted,
+                                    unselectedTextColor = CampusColors.TextSecondary,
+                                ),
                             )
                         }
                     }

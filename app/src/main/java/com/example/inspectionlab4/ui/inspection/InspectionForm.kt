@@ -9,21 +9,27 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.inspectionlab4.data.db.InspectionRecord
@@ -35,6 +41,13 @@ import com.example.inspectionlab4.data.model.InspectionTask
 import com.example.inspectionlab4.data.model.RecheckTarget
 import com.example.inspectionlab4.data.prefs.InspectorNameStore
 import com.example.inspectionlab4.location.LocationTracker
+import com.example.inspectionlab4.ui.theme.CampusColors
+import com.example.inspectionlab4.ui.theme.CampusIcon
+import com.example.inspectionlab4.ui.theme.CampusIconKind
+import com.example.inspectionlab4.ui.theme.DeviceTypeBadge
+import com.example.inspectionlab4.ui.theme.GradientPageBox
+import com.example.inspectionlab4.ui.theme.StatusPill
+import com.example.inspectionlab4.ui.theme.WhiteCard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -54,9 +67,33 @@ private fun Long.formatFormTime(): String =
 
 @Composable
 internal fun PageHeading(title: String, onBack: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onBack) { Text("‹ 返回") }
-        Text(title, style = MaterialTheme.typography.headlineSmall)
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Surface(
+            onClick = onBack,
+            modifier = Modifier.size(38.dp),
+            shape = CircleShape,
+            color = Color.White,
+            border = BorderStroke(1.dp, CampusColors.CardBorder),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                CampusIcon(
+                    kind = CampusIconKind.ARROW_BACK,
+                    tint = CampusColors.TextPrimary,
+                    modifier = Modifier.size(20.dp),
+                    contentDescription = "返回",
+                )
+            }
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = CampusColors.TextPrimary,
+        )
     }
 }
 
@@ -67,6 +104,7 @@ fun InspectionForm(
     onBack: () -> Unit,
     onSaved: (Long) -> Unit,
     recheckTarget: RecheckTarget? = null,
+    liveTripLocation: Pair<Double, Double>? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -169,183 +207,408 @@ fun InspectionForm(
         return
     }
 
-    Column(
-        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        PageHeading(if (recheckTarget != null) "异常复查" else "填写巡检", discard)
-        Text(task.deviceName, style = MaterialTheme.typography.titleLarge)
+    val headerTop = if (recheckTarget != null) CampusColors.CoralHeaderTop else CampusColors.MintHeaderTop
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = CampusColors.MintDark,
+        unfocusedBorderColor = CampusColors.CardBorder,
+        focusedContainerColor = CampusColors.PageBg,
+        unfocusedContainerColor = CampusColors.PageBg,
+        focusedLabelColor = CampusColors.MintDark,
+    )
 
-        if (recheckTarget != null) {
-            RecheckReferenceCard(
-                rootRecord = rootIssueRecord,
-                previousRecord = previousRecheckRecord,
-                recheckCount = recheckTarget.recheckCount,
-            )
-        }
+    GradientPageBox(headerTopColor = headerTop) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            PageHeading(if (recheckTarget != null) "异常复查" else "巡检设备", discard)
 
-        Text("巡检结论", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            resultOptions.forEach { option ->
-                val isAbnormalOption = option == InspectionResultType.ABNORMAL ||
-                    option == InspectionResultType.RECHECK_STILL_ABNORMAL
-                FilterChip(
-                    selected = selectedResult == option,
-                    enabled = !busy,
-                    onClick = { selectedResultName = option.name },
-                    label = { Text(option.label) },
-                    colors = if (isAbnormalOption) {
-                        FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
+            WhiteCard(cornerRadius = 18.dp, contentPadding = PaddingValues(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    DeviceTypeBadge(deviceType = task.deviceName, size = 48.dp)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = task.deviceName,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = CampusColors.TextPrimary,
                         )
-                    } else {
-                        FilterChipDefaults.filterChipColors()
-                    },
-                    modifier = Modifier.testTag("result_${option.name}"),
+                        Text(
+                            text = "${task.location} · 编号 ${task.id}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CampusColors.TextSecondary,
+                        )
+                    }
+                    StatusPill(
+                        text = if (recheckTarget != null) "待复查" else "巡检中",
+                        containerColor = if (recheckTarget != null) CampusColors.CoralSoft else CampusColors.MintSoft,
+                        contentColor = if (recheckTarget != null) CampusColors.CoralError else CampusColors.MintDark,
+                    )
+                }
+            }
+
+            if (recheckTarget != null) {
+                RecheckReferenceCard(
+                    rootRecord = rootIssueRecord,
+                    previousRecord = previousRecheckRecord,
+                    recheckCount = recheckTarget.recheckCount,
                 )
             }
-        }
 
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("设备检查清单（按设备类型匹配）", style = MaterialTheme.typography.titleSmall)
-                checklistItems.forEach { item ->
-                    val checked = item in checkedItems
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !busy) {
-                                checkedItems = if (checked) {
-                                    ArrayList(checkedItems - item)
-                                } else {
-                                    ArrayList(checkedItems + item)
-                                }
-                            }
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = checked,
+            WhiteCard(contentPadding = PaddingValues(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "巡检结论",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CampusColors.TextPrimary,
+                    )
+                    Text(
+                        text = " *",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = CampusColors.CoralError,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    resultOptions.forEach { option ->
+                        val selected = selectedResult == option
+                        val isAbnormalOption = option == InspectionResultType.ABNORMAL ||
+                            option == InspectionResultType.RECHECK_STILL_ABNORMAL
+                        val bgColor = when {
+                            selected && isAbnormalOption -> CampusColors.CoralSoft
+                            selected -> CampusColors.MintSoft
+                            else -> CampusColors.PageBg
+                        }
+                        val borderColor = when {
+                            selected && isAbnormalOption -> CampusColors.CoralError
+                            selected -> CampusColors.MintPrimary
+                            else -> CampusColors.CardBorder
+                        }
+                        val textColor = when {
+                            selected && isAbnormalOption -> CampusColors.CoralError
+                            selected -> CampusColors.MintDark
+                            else -> CampusColors.TextSecondary
+                        }
+                        Surface(
+                            onClick = { if (!busy) selectedResultName = option.name },
                             enabled = !busy,
-                            onCheckedChange = { isNowChecked ->
-                                checkedItems = if (isNowChecked) {
-                                    if (item in checkedItems) checkedItems else ArrayList(checkedItems + item)
-                                } else {
-                                    ArrayList(checkedItems - item)
+                            shape = RoundedCornerShape(12.dp),
+                            color = bgColor,
+                            border = BorderStroke(1.2.dp, borderColor),
+                            modifier = Modifier.weight(1f).testTag("result_${option.name}"),
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = textColor,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = CampusColors.CardBorder, modifier = Modifier.padding(vertical = 4.dp))
+
+                Text(
+                    text = "设备检查清单（按设备类型匹配）",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CampusColors.TextPrimary,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    checklistItems.forEach { item ->
+                        val checked = item in checkedItems
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = !busy) {
+                                    checkedItems = if (checked) {
+                                        ArrayList(checkedItems - item)
+                                    } else {
+                                        ArrayList(checkedItems + item)
+                                    }
                                 }
-                            },
-                        )
-                        Text(item, style = MaterialTheme.typography.bodyMedium)
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                enabled = !busy,
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = CampusColors.MintPrimary,
+                                    checkmarkColor = Color.White,
+                                ),
+                                onCheckedChange = { isNowChecked ->
+                                    checkedItems = if (isNowChecked) {
+                                        if (item in checkedItems) checkedItems else ArrayList(checkedItems + item)
+                                    } else {
+                                        ArrayList(checkedItems - item)
+                                    }
+                                },
+                            )
+                            Text(
+                                text = item,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = CampusColors.TextPrimary,
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("现场照片", style = MaterialTheme.typography.titleMedium)
-            Text("${photos.size} / $MAX_PHOTOS", Modifier.testTag("photo_count"))
-        }
-        PhotoStrip(
-            photos,
-            onRemove = { name ->
-                if (!busy) {
-                    photos = ArrayList(photos - name)
-                    photoFile(context, name).delete()
+            WhiteCard(contentPadding = PaddingValues(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "现场照片（最多 3 张）",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CampusColors.TextPrimary,
+                    )
+                    StatusPill(
+                        text = "${photos.size} / $MAX_PHOTOS",
+                        containerColor = CampusColors.MintSoft,
+                        contentColor = CampusColors.MintDark,
+                        modifier = Modifier.testTag("photo_count"),
+                    )
                 }
-            },
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
+
+                if (photos.isNotEmpty()) {
+                    PhotoStrip(
+                        photos = photos,
+                        onRemove = { name ->
+                            if (!busy) {
+                                photos = ArrayList(photos - name)
+                                photoFile(context, name).delete()
+                            }
+                        },
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        onClick = {
+                            if (!busy && remaining > 0) {
+                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                    cameraOpen = true
+                                } else {
+                                    permission.launch(Manifest.permission.CAMERA)
+                                }
+                            }
+                        },
+                        enabled = !busy && remaining > 0,
+                        shape = RoundedCornerShape(14.dp),
+                        color = CampusColors.PageBg,
+                        border = BorderStroke(1.dp, CampusColors.CardBorder),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CampusIcon(
+                                kind = CampusIconKind.ADD,
+                                tint = CampusColors.MintDark,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "App 内拍照",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CampusColors.TextPrimary,
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            if (!busy && remaining > 0) {
+                                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
+                        },
+                        enabled = !busy && remaining > 0,
+                        shape = RoundedCornerShape(14.dp),
+                        color = CampusColors.PageBg,
+                        border = BorderStroke(1.dp, CampusColors.CardBorder),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CampusIcon(
+                                kind = CampusIconKind.ADD,
+                                tint = CampusColors.BluePrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "从相册选择",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CampusColors.TextPrimary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            WhiteCard(contentPadding = PaddingValues(14.dp)) {
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    modifier = Modifier.fillMaxWidth().testTag("note"),
+                    enabled = !busy,
+                    label = { Text(if (recheckTarget != null) "复查说明与处理措施" else "巡检备注") },
+                    placeholder = { Text("请输入现场情况说明…") },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    minLines = 2,
+                    maxLines = 4,
+                )
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    modifier = Modifier.fillMaxWidth().testTag("address"),
+                    enabled = !busy,
+                    label = { Text("巡检地址") },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = inspector,
+                    onValueChange = { enteredInspector = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !busy,
+                    label = { Text("巡检员") },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors,
+                    singleLine = true,
+                )
+
+                val cachedLocation = remember(context) { LocationTracker.getLastKnownWgs84(context) }
+                val activeLocation = liveTripLocation ?: cachedLocation
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (activeLocation != null) CampusColors.MintSoft else CampusColors.WarmOrangeSoft,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CampusIcon(
+                            kind = CampusIconKind.LOCATION,
+                            tint = if (activeLocation != null) CampusColors.MintDark else CampusColors.WarmOrange,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (activeLocation == null) {
+                                "GPS 定位 · 暂未获取坐标（可开启轨迹定位后自动带入）"
+                            } else {
+                                "GPS 坐标：${"%.5f".format(activeLocation.first)}, ${"%.5f".format(activeLocation.second)}"
+                            },
+                            color = if (activeLocation != null) CampusColors.MintDark else CampusColors.WarmOrange,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+
+            message?.let {
+                Text(
+                    text = it,
+                    color = CampusColors.CoralError,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
+            Button(
+                enabled = !busy && address.isNotBlank(),
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CampusColors.MintPrimary,
+                    contentColor = Color.White,
+                ),
+                modifier = Modifier.fillMaxWidth().height(52.dp).testTag("save"),
                 onClick = {
-                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                        cameraOpen = true
-                    } else {
-                        permission.launch(Manifest.permission.CAMERA)
+                    busy = true
+                    scope.launch {
+                        try {
+                            val inspectorName = enteredInspector?.trim()
+                                ?: InspectorNameStore.observe(context).first()
+                            val point = liveTripLocation ?: LocationTracker.getLastKnownWgs84(context)
+                            val summary = checklistItems.joinToString("\n") { item ->
+                                if (item in checkedItems) "[✓] $item" else "[×] $item"
+                            }
+                            val recordId = dao.insert(
+                                InspectionRecord(
+                                    taskId = task.id,
+                                    deviceName = task.deviceName,
+                                    location = address.trim(),
+                                    inspectorName = inspectorName,
+                                    note = note.trim(),
+                                    photoNames = photos.joinToString("\n"),
+                                    resultType = selectedResult.name,
+                                    rootIssueId = recheckTarget?.rootIssueId,
+                                    parentRecordId = recheckTarget?.parentRecordId,
+                                    checklistSummary = summary,
+                                    latitude = point?.first,
+                                    longitude = point?.second,
+                                ),
+                            )
+                            onSaved(recordId)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            message = "保存失败，请重试"
+                        } finally {
+                            busy = false
+                        }
                     }
                 },
-                enabled = !busy && remaining > 0,
-                modifier = Modifier.weight(1f),
-            ) { Text("App 内拍照") }
-            OutlinedButton(
-                onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                enabled = !busy && remaining > 0,
-                modifier = Modifier.weight(1f),
-            ) { Text("从相册选择") }
+            ) {
+                CampusIcon(
+                    kind = CampusIconKind.CHECK,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (recheckTarget != null) "提交复查记录" else "保存巡检记录",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
         }
-        OutlinedTextField(
-            note,
-            { note = it },
-            Modifier.fillMaxWidth().testTag("note"),
-            enabled = !busy,
-            label = { Text(if (recheckTarget != null) "复查说明与处理措施" else "备注") },
-            minLines = 2,
-            maxLines = 4,
-        )
-        OutlinedTextField(
-            address,
-            { address = it },
-            Modifier.fillMaxWidth().testTag("address"),
-            enabled = !busy,
-            label = { Text("巡检地址") },
-            singleLine = true,
-        )
-        OutlinedTextField(
-            inspector,
-            { enteredInspector = it },
-            Modifier.fillMaxWidth(),
-            enabled = !busy,
-            label = { Text("巡检员") },
-            singleLine = true,
-        )
-        val cachedLocation = remember(context) { LocationTracker.getLastKnownWgs84(context) }
-        Text(
-            if (cachedLocation == null) "GPS 定位 · 可选坐标（待轨迹模块接入）"
-            else "GPS 坐标：${"%.5f".format(cachedLocation.first)}, ${"%.5f".format(cachedLocation.second)}",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(
-            enabled = !busy && address.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().testTag("save"),
-            onClick = {
-                busy = true
-                scope.launch {
-                    try {
-                        val inspectorName = enteredInspector?.trim()
-                            ?: InspectorNameStore.observe(context).first()
-                        val point = LocationTracker.getLastKnownWgs84(context)
-                        val summary = checklistItems.joinToString("\n") { item ->
-                            if (item in checkedItems) "[✓] $item" else "[×] $item"
-                        }
-                        val recordId = dao.insert(
-                            InspectionRecord(
-                                taskId = task.id,
-                                deviceName = task.deviceName,
-                                location = address.trim(),
-                                inspectorName = inspectorName,
-                                note = note.trim(),
-                                photoNames = photos.joinToString("\n"),
-                                resultType = selectedResult.name,
-                                rootIssueId = recheckTarget?.rootIssueId,
-                                parentRecordId = recheckTarget?.parentRecordId,
-                                checklistSummary = summary,
-                                latitude = point?.first,
-                                longitude = point?.second,
-                            ),
-                        )
-                        onSaved(recordId)
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (_: Exception) {
-                        message = "保存失败，请重试"
-                    } finally {
-                        busy = false
-                    }
-                }
-            },
-        ) { Text(if (recheckTarget != null) "提交复查记录" else "保存巡检记录") }
     }
 }
 
@@ -355,35 +618,48 @@ private fun RecheckReferenceCard(
     previousRecord: InspectionRecord?,
     recheckCount: Int,
 ) {
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)),
+    WhiteCard(
+        containerColor = CampusColors.CoralSoft,
+        borderColor = CampusColors.CoralError.copy(alpha = 0.25f),
+        contentPadding = PaddingValues(14.dp),
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = if (recheckCount == 0) "原始异常证据参考" else "原始异常证据参考（已复查 $recheckCount 次）",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = CampusColors.CoralError,
+        )
+        if (rootRecord == null) {
+            Text("正在加载原始异常记录…", style = MaterialTheme.typography.bodySmall, color = CampusColors.TextSecondary)
+        } else {
             Text(
-                if (recheckCount == 0) "原始异常证据参考" else "原始异常证据参考（已复查 $recheckCount 次）",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.error,
+                text = "上报人：${rootRecord.inspectorName} · ${rootRecord.recordedAt.formatFormTime()}",
+                style = MaterialTheme.typography.bodySmall,
+                color = CampusColors.TextSecondary,
             )
-            if (rootRecord == null) {
-                Text("正在加载原始异常记录…", style = MaterialTheme.typography.bodySmall)
-            } else {
-                Text("上报人：${rootRecord.inspectorName} · ${rootRecord.recordedAt.formatFormTime()}", style = MaterialTheme.typography.bodySmall)
-                if (rootRecord.checklistSummary.isNotBlank()) {
-                    Text(rootRecord.checklistSummary, style = MaterialTheme.typography.bodySmall)
-                }
-                Text("原备注：${rootRecord.note.ifBlank { "无备注" }}", style = MaterialTheme.typography.bodyMedium)
-                if (rootRecord.photos().isNotEmpty()) {
-                    PhotoStrip(rootRecord.photos())
-                }
-            }
-            if (previousRecord != null) {
-                HorizontalDivider()
+            if (rootRecord.checklistSummary.isNotBlank()) {
                 Text(
-                    "上次复查：${previousRecord.inspectorName}（${previousRecord.recordedAt.formatFormTime()}）· ${previousRecord.note.ifBlank { "无备注" }}",
+                    text = rootRecord.checklistSummary,
                     style = MaterialTheme.typography.bodySmall,
+                    color = CampusColors.TextPrimary,
                 )
             }
+            Text(
+                text = "原备注：${rootRecord.note.ifBlank { "无备注" }}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = CampusColors.TextPrimary,
+            )
+            if (rootRecord.photos().isNotEmpty()) {
+                PhotoStrip(rootRecord.photos())
+            }
+        }
+        if (previousRecord != null) {
+            HorizontalDivider(color = CampusColors.CoralError.copy(alpha = 0.15f))
+            Text(
+                text = "上次复查：${previousRecord.inspectorName}（${previousRecord.recordedAt.formatFormTime()}）· ${previousRecord.note.ifBlank { "无备注" }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = CampusColors.TextSecondary,
+            )
         }
     }
 }
@@ -412,11 +688,28 @@ internal fun PhotoStrip(photos: List<String>, onRemove: ((String) -> Unit)? = nu
     var selected by remember { mutableStateOf<String?>(null) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         photos.forEachIndexed { index, name ->
-            Box(Modifier.weight(1f).aspectRatio(1f)) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(12.dp)),
+            ) {
                 StoredPhoto(name, "现场照片 ${index + 1}", Modifier.fillMaxSize().clickable { selected = name }, 320)
                 if (onRemove != null) {
-                    FilledTonalIconButton(onClick = { onRemove(name) }, modifier = Modifier.align(Alignment.TopEnd)) {
-                        Text("×")
+                    Surface(
+                        onClick = { onRemove(name) },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.55f),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            CampusIcon(
+                                kind = CampusIconKind.CLOSE,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                                contentDescription = "删除照片",
+                            )
+                        }
                     }
                 }
             }
@@ -425,7 +718,15 @@ internal fun PhotoStrip(photos: List<String>, onRemove: ((String) -> Unit)? = nu
     selected?.let { name ->
         AlertDialog(
             onDismissRequest = { selected = null },
-            text = { StoredPhoto(name, "现场照片预览", Modifier.fillMaxWidth().height(320.dp), 1280, ContentScale.Fit) },
+            text = {
+                StoredPhoto(
+                    name = name,
+                    description = "现场照片预览",
+                    modifier = Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(12.dp)),
+                    maxSide = 1280,
+                    scale = ContentScale.Fit,
+                )
+            },
             confirmButton = { TextButton(onClick = { selected = null }) { Text("关闭") } },
         )
     }
@@ -452,5 +753,5 @@ private fun StoredPhoto(
     }
     val image = bitmap
     if (image != null) Image(image, description, modifier, contentScale = scale)
-    else Box(modifier, contentAlignment = Alignment.Center) { Text("照片预览") }
+    else Box(modifier, contentAlignment = Alignment.Center) { Text("照片预览", style = MaterialTheme.typography.labelSmall) }
 }

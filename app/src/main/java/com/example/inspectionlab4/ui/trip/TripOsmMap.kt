@@ -1,5 +1,6 @@
 package com.example.inspectionlab4.ui.trip
 
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -9,39 +10,104 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.inspectionlab4.data.db.InspectionRecord
 import com.example.inspectionlab4.data.db.InspectionTripPoint
 import com.example.inspectionlab4.data.model.InspectionResultType
+import com.example.inspectionlab4.location.CoordinateTransform
 import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val DEFAULT_CAMPUS_CENTER = GeoPoint(28.1928, 112.9438)
+private const val DEFAULT_LAT_WGS84 = 28.1928
+private const val DEFAULT_LON_WGS84 = 112.9438
+
+enum class MapTileMode {
+    AMAP_GCJ02,
+    OSM_WGS84,
+}
+
+private val AMAP_ZH_TILE_SOURCE = object : OnlineTileSourceBase(
+    "AmapVectorZhV1",
+    3,
+    18,
+    256,
+    ".png",
+    arrayOf(
+        "https://webrd01.is.autonavi.com/appmaptile",
+        "https://webrd02.is.autonavi.com/appmaptile",
+        "https://webrd03.is.autonavi.com/appmaptile",
+        "https://webrd04.is.autonavi.com/appmaptile",
+    ),
+) {
+    override fun getTileURLString(pMapTileIndex: Long): String {
+        val z = MapTileIndex.getZoom(pMapTileIndex)
+        val x = MapTileIndex.getX(pMapTileIndex)
+        val y = MapTileIndex.getY(pMapTileIndex)
+        return "$baseUrl?lang=zh_cn&size=1&scale=1&style=8&x=$x&y=$y&z=$z"
+    }
+}
+
+private val OSM_COMPLIANT_TILE_SOURCE = object : OnlineTileSourceBase(
+    "OsmCampusInspectV2",
+    1,
+    19,
+    256,
+    ".png",
+    arrayOf("https://tile.openstreetmap.org/"),
+) {
+    override fun getTileURLString(pMapTileIndex: Long): String {
+        val z = MapTileIndex.getZoom(pMapTileIndex)
+        val x = MapTileIndex.getX(pMapTileIndex)
+        val y = MapTileIndex.getY(pMapTileIndex)
+        return "$baseUrl$z/$x/$y$mImageFilenameEnding"
+    }
+}
+
+private fun toMapGeoPoint(wgsLat: Double, wgsLon: Double, tileMode: MapTileMode): GeoPoint =
+    when (tileMode) {
+        MapTileMode.AMAP_GCJ02 -> {
+            val (gcjLat, gcjLon) = CoordinateTransform.wgs84ToGcj02(wgsLat, wgsLon)
+            GeoPoint(gcjLat, gcjLon)
+        }
+        MapTileMode.OSM_WGS84 -> GeoPoint(wgsLat, wgsLon)
+    }
 
 /**
- * 开源 osmdroid 真实底图渲染组件（免商业 Key，原生 WGS-84 无偏绘制）。
+ * 真实底图渲染组件：
+ *  - 高德中文底图模式：渲染层调用 CoordinateTransform.wgs84ToGcj02() 对原始 WGS-84 采样实时纠偏；
+ *  - OSM 底图模式：直接无偏绘制 WGS-84 坐标（使用非 com.example.* 合规 User-Agent 避免 403）。
  */
 @Composable
 fun TripOsmMap(
     points: List<InspectionTripPoint>,
     checkInRecords: List<InspectionRecord>,
     showCheckIns: Boolean,
+    tileMode: MapTileMode,
     fitTriggerKey: Any?,
     onOpenRecordDetail: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val mapView = remember(context) {
-        Configuration.getInstance().userAgentValue = context.packageName
+        val cfg = Configuration.getInstance()
+        cfg.load(context, context.getSharedPreferences("osmdroid_cfg_v2", Context.MODE_PRIVATE))
+        cfg.userAgentValue = "CampusInspect/1.0 (+https://github.com/hzh1504198798-ai/Andriodwork)"
+        val baseDir = File(context.cacheDir, "osmdroid_v2")
+        cfg.osmdroidBasePath = baseDir
+        cfg.osmdroidTileCache = File(baseDir, "tiles")
+
         MapView(context).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
+            setTileSource(if (tileMode == MapTileMode.AMAP_GCJ02) AMAP_ZH_TILE_SOURCE else OSM_COMPLIANT_TILE_SOURCE)
+            tag = tileMode
             setMultiTouchControls(true)
             controller.setZoom(16.5)
-            controller.setCenter(DEFAULT_CAMPUS_CENTER)
+            controller.setCenter(toMapGeoPoint(DEFAULT_LAT_WGS84, DEFAULT_LON_WGS84, tileMode))
         }
     }
 
@@ -57,9 +123,15 @@ fun TripOsmMap(
         modifier = modifier,
         factory = { mapView },
         update = { map ->
+            if (map.tag != tileMode) {
+                map.setTileSource(
+                    if (tileMode == MapTileMode.AMAP_GCJ02) AMAP_ZH_TILE_SOURCE else OSM_COMPLIANT_TILE_SOURCE,
+                )
+                map.tag = tileMode
+            }
             map.overlays.clear()
 
-            val geoPoints = points.map { GeoPoint(it.latitude, it.longitude) }
+            val geoPoints = points.map { toMapGeoPoint(it.latitude, it.longitude, tileMode) }
             if (geoPoints.size >= 2) {
                 val routeLine = Polyline(map).apply {
                     setPoints(geoPoints)
@@ -74,7 +146,7 @@ fun TripOsmMap(
                     Marker(map).apply {
                         position = geoPoints.first()
                         title = "巡检起点"
-                        snippet = "WGS-84: ${"%.5f".format(geoPoints.first().latitude)}, ${"%.5f".format(geoPoints.first().longitude)}"
+                        snippet = "WGS-84: ${"%.5f".format(points.first().latitude)}, ${"%.5f".format(points.first().longitude)}"
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                     },
                 )
@@ -100,7 +172,7 @@ fun TripOsmMap(
                     val statusTag = if (isAbnormal) "【异常】" else "【巡检】"
                     map.overlays.add(
                         Marker(map).apply {
-                            position = GeoPoint(lat, lon)
+                            position = toMapGeoPoint(lat, lon, tileMode)
                             title = "$statusTag${record.deviceName}"
                             snippet = "${record.location} · ${record.inspectorName} · ${formatter.format(Date(record.recordedAt))}（点击查看详情）"
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
@@ -120,7 +192,7 @@ fun TripOsmMap(
                     checkInRecords.forEach { rec ->
                         val lat = rec.latitude
                         val lon = rec.longitude
-                        if (lat != null && lon != null) add(GeoPoint(lat, lon))
+                        if (lat != null && lon != null) add(toMapGeoPoint(lat, lon, tileMode))
                     }
                 }
             }
@@ -133,7 +205,7 @@ fun TripOsmMap(
             } else if (focusPoints.size == 1) {
                 map.controller.setCenter(focusPoints.first())
             } else if (fitTriggerKey != null) {
-                map.controller.setCenter(DEFAULT_CAMPUS_CENTER)
+                map.controller.setCenter(toMapGeoPoint(DEFAULT_LAT_WGS84, DEFAULT_LON_WGS84, tileMode))
             }
 
             map.invalidate()

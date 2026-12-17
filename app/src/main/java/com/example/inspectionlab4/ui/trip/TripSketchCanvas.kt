@@ -1,11 +1,14 @@
 package com.example.inspectionlab4.ui.trip
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -72,19 +75,21 @@ fun TripSketchCanvas(
             val maxX = xs.max()
             val minY = ys.min()
             val maxY = ys.max()
-            val spanX = (maxX - minX).coerceAtLeast(1e-5)
-            val spanY = (maxY - minY).coerceAtLeast(1e-5)
+            val spanX = maxX - minX
+            val spanY = maxY - minY
 
-            val pad = 28.dp.toPx()
-            val drawW = (size.width - pad * 2).coerceAtLeast(1f)
-            val drawH = (size.height - pad * 2).coerceAtLeast(1f)
+            val padX = 28.dp.toPx()
+            val padTop = 82.dp.toPx()
+            val padBottom = 160.dp.toPx()
+            val drawW = (size.width - padX * 2).coerceAtLeast(1f)
+            val drawH = (size.height - padTop - padBottom).coerceAtLeast(1f)
 
             fun project(lat: Double, lon: Double): Offset {
-                val xRatio = ((lon * lonScale - minX) / spanX).toFloat()
-                val yRatio = ((lat - minY) / spanY).toFloat()
+                val xRatio = if (spanX < 1e-6) 0.5f else ((lon * lonScale - minX) / spanX).toFloat()
+                val yRatio = if (spanY < 1e-6) 0.5f else ((lat - minY) / spanY).toFloat()
                 return Offset(
-                    x = pad + xRatio * drawW,
-                    y = pad + (1f - yRatio) * drawH,
+                    x = padX + xRatio * drawW,
+                    y = padTop + (1f - yRatio) * drawH,
                 )
             }
 
@@ -127,12 +132,21 @@ fun TripSketchCanvas(
                 modifier = Modifier.align(Alignment.Center).padding(16.dp),
             )
         } else {
-            Text(
-                "绿点:起点  蓝线:轨迹  红/青点:设备打卡",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
-            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color.White.copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 12.dp, top = 50.dp),
+            ) {
+                Text(
+                    "绿点:起点  蓝线:轨迹  红/青点:设备打卡",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
         }
     }
 }
