@@ -3,6 +3,7 @@ package com.example.inspectionlab4.ui.trip
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -39,9 +40,10 @@ import java.util.Date
 import java.util.Locale
 
 private enum class TripViewMode(val label: String) {
-    AMAP_GCJ02("高德底图 (GCJ-02)"),
-    OSM_WGS84("OSM底图 (WGS-84)"),
-    CANVAS_OFFLINE("轨迹示意 (Canvas)"),
+    AMAP_GCJ02("高德"),
+    WORLD("全球街道"),
+    OSM_WGS84("OSM"),
+    CANVAS_OFFLINE("离线轨迹"),
 }
 
 private fun Long.formatTripTime(): String =
@@ -71,13 +73,12 @@ fun InspectionTripScreen(
         if (id != null) tripDao.observePoints(id) else flowOf(emptyList())
     }.collectAsState(initial = emptyList())
 
-    var viewMode by rememberSaveable { mutableStateOf(TripViewMode.AMAP_GCJ02) }
     var showCheckIns by rememberSaveable { mutableStateOf(true) }
     var showCoordPolicy by rememberSaveable { mutableStateOf(false) }
 
     val startRecording = {
         selectedTripId = null
-        recorder.start(LocationTracker.getLastKnownWgs84(context))
+        recorder.start()
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -91,6 +92,19 @@ fun InspectionTripScreen(
     }
 
     val displayPoints = if (selectedTripId == null) recorder.points else storedPoints
+
+    val live = recorder.latest.takeIf { recorder.recording && selectedTripId == null }
+    val checkIn = checkInRecords.firstOrNull { showCheckIns && it.latitude != null && it.longitude != null }
+    val initialCenter = remember(context, recorder.recording, selectedTripId) {
+        if (selectedTripId == null) LocationTracker.getLastKnownWgs84(context) else null
+    }
+    val lat = live?.latitude ?: displayPoints.lastOrNull()?.latitude ?: initialCenter?.first ?: checkIn?.latitude
+    val lon = live?.longitude ?: displayPoints.lastOrNull()?.longitude ?: initialCenter?.second ?: checkIn?.longitude
+    val abroad = lat != null && lon != null && CoordinateTransform.outOfChina(lat, lon)
+    val preferred = if (abroad) TripViewMode.WORLD else TripViewMode.AMAP_GCJ02
+    var onlineMode by remember(preferred, selectedTripId, recorder.startedAt) { mutableStateOf(preferred) }
+    val viewMode = if (recorder.offlineSelected) TripViewMode.CANVAS_OFFLINE else onlineMode
+    var fallback by remember(preferred, selectedTripId, recorder.startedAt) { mutableStateOf(false) }
 
     GradientPageBox(headerTopColor = CampusColors.BlueHeaderTop) {
         LazyColumn(
@@ -169,206 +183,240 @@ fun InspectionTripScreen(
                     else -> recorder.lastFilterNotice
                 }
 
-                Surface(
-                    modifier = Modifier.fillMaxWidth().height(400.dp),
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color.White,
-                    border = BorderStroke(1.dp, CampusColors.CardBorder),
-                    shadowElevation = 2.dp,
-                ) {
-                    Box(Modifier.fillMaxSize()) {
-                        when (viewMode) {
-                            TripViewMode.AMAP_GCJ02 -> TripOsmMap(
-                                points = displayPoints,
-                                checkInRecords = checkInRecords,
-                                showCheckIns = showCheckIns,
-                                tileMode = MapTileMode.AMAP_GCJ02,
-                                fitTriggerKey = selectedTripId ?: recorder.startedAt,
-                                onOpenRecordDetail = onOpenRecordDetail,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                            TripViewMode.OSM_WGS84 -> TripOsmMap(
-                                points = displayPoints,
-                                checkInRecords = checkInRecords,
-                                showCheckIns = showCheckIns,
-                                tileMode = MapTileMode.OSM_WGS84,
-                                fitTriggerKey = selectedTripId ?: recorder.startedAt,
-                                onOpenRecordDetail = onOpenRecordDetail,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                            TripViewMode.CANVAS_OFFLINE -> TripSketchCanvas(
-                                points = displayPoints,
-                                checkInRecords = checkInRecords,
-                                showCheckIns = showCheckIns,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().height(290.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, CampusColors.CardBorder),
+                        shadowElevation = 2.dp,
+                    ) {
+                        Box(Modifier.fillMaxSize()) {
+                            if (viewMode == TripViewMode.CANVAS_OFFLINE) {
+                                TripSketchCanvas(
+                                    points = displayPoints,
+                                    checkInRecords = checkInRecords,
+                                    showCheckIns = showCheckIns,
+                                    modifier = Modifier.fillMaxSize(),
+                                    live = live,
+                                    recording = recorder.recording && selectedTripId == null,
+                                    history = selectedTripId != null,
+                                    startedAt = selectedTrip?.startedAt ?: recorder.startedAt.takeIf {
+                                        selectedTripId == null && recorder.recording
+                                    },
+                                    endedAt = selectedTrip?.endedAt,
+                                )
+                            } else {
+                                val source = when (viewMode) {
+                                    TripViewMode.AMAP_GCJ02 -> MapTileMode.AMAP_GCJ02
+                                    TripViewMode.OSM_WGS84 -> MapTileMode.OSM_WGS84
+                                    else -> MapTileMode.WORLD
+                                }
+                                key(source, selectedTripId, recorder.startedAt) {
+                                    TripOsmMap(
+                                        points = displayPoints,
+                                        checkInRecords = checkInRecords,
+                                        showCheckIns = showCheckIns,
+                                        tileMode = source,
+                                        live = live,
+                                        initialCenter = initialCenter,
+                                        onUnavailable = {
+                                            fallback = true
+                                            onlineMode = if (source == MapTileMode.WORLD) TripViewMode.CANVAS_OFFLINE
+                                                else TripViewMode.WORLD
+                                        },
+                                        onOpenRecordDetail = onOpenRecordDetail,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                Text(
+                                    when (source) {
+                                        MapTileMode.WORLD -> "Esri · HERE · Garmin · © OpenStreetMap contributors"
+                                        MapTileMode.OSM_WGS84 -> "© OpenStreetMap contributors"
+                                        MapTileMode.AMAP_GCJ02 -> "© 高德地图"
+                                    },
+                                    modifier = Modifier.align(Alignment.BottomEnd)
+                                        .background(Color.White.copy(alpha = 0.85f)).padding(4.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
 
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 10.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            TripViewMode.entries.forEach { mode ->
-                                val selected = viewMode == mode
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                TripViewMode.entries.filterNot { abroad && it == TripViewMode.AMAP_GCJ02 }.forEach { mode ->
+                                    val selected = viewMode == mode
+                                    Surface(
+                                        onClick = {
+                                            fallback = false
+                                            recorder.offlineSelected = mode == TripViewMode.CANVAS_OFFLINE
+                                            if (!recorder.offlineSelected) onlineMode = mode
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        color = if (selected) CampusColors.BluePrimary else Color.White.copy(alpha = 0.95f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) CampusColors.BluePrimary else CampusColors.CardBorder,
+                                        ),
+                                        shadowElevation = 3.dp,
+                                        modifier = Modifier.testTag("view_${mode.name.lowercase()}"),
+                                    ) {
+                                        Text(
+                                            text = mode.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) Color.White else CampusColors.TextPrimary,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
                                 Surface(
-                                    onClick = { viewMode = mode },
+                                    onClick = { showCheckIns = !showCheckIns },
                                     shape = RoundedCornerShape(50),
-                                    color = if (selected) CampusColors.BluePrimary else Color.White.copy(alpha = 0.95f),
+                                    color = if (showCheckIns) CampusColors.MintPrimary else Color.White.copy(alpha = 0.95f),
                                     border = BorderStroke(
                                         1.dp,
-                                        if (selected) CampusColors.BluePrimary else CampusColors.CardBorder,
+                                        if (showCheckIns) CampusColors.MintPrimary else CampusColors.CardBorder,
                                     ),
                                     shadowElevation = 3.dp,
-                                    modifier = Modifier.testTag("view_${mode.name.lowercase()}"),
+                                    modifier = Modifier.testTag("toggle_checkins"),
                                 ) {
                                     Text(
-                                        text = mode.label,
+                                        text = "打卡 (${checkInRecords.size})",
                                         style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) Color.White else CampusColors.TextPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (showCheckIns) Color.White else CampusColors.TextPrimary,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                     )
                                 }
                             }
+
+                        }
+                    }
+                    WhiteCard(
+                        cornerRadius = 18.dp,
+                        elevation = 6.dp,
+                        containerColor = Color.White.copy(alpha = 0.96f),
+                        contentPadding = PaddingValues(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             Surface(
-                                onClick = { showCheckIns = !showCheckIns },
-                                shape = RoundedCornerShape(50),
-                                color = if (showCheckIns) CampusColors.MintPrimary else Color.White.copy(alpha = 0.95f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (showCheckIns) CampusColors.MintPrimary else CampusColors.CardBorder,
-                                ),
-                                shadowElevation = 3.dp,
-                                modifier = Modifier.testTag("toggle_checkins"),
+                                modifier = Modifier.size(36.dp),
+                                shape = CircleShape,
+                                color = if (recorder.recording) CampusColors.CoralSoft else CampusColors.BlueSoft,
                             ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    CampusIcon(
+                                        kind = if (recorder.recording) CampusIconKind.LOCATION else CampusIconKind.PLAY,
+                                        tint = if (recorder.recording) CampusColors.CoralError else CampusColors.BluePrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "设备打卡点 (${checkInRecords.size})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (showCheckIns) Color.White else CampusColors.TextPrimary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CampusColors.TextPrimary,
                                 )
+                                Text(
+                                    text = "里程 ${"%.1f".format(activeDistance)} m · 有效点 $validCount · 已过滤噪点 $filteredCount",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CampusColors.TextSecondary,
+                                    modifier = Modifier.testTag("trip_metrics"),
+                                )
+                            }
+                            if (selectedTripId != null) {
+                                Surface(
+                                    onClick = { selectedTripId = null },
+                                    shape = RoundedCornerShape(50),
+                                    color = CampusColors.BlueSoft,
+                                    modifier = Modifier.testTag("back_live_trip"),
+                                ) {
+                                    Text(
+                                        text = "返回实时",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = CampusColors.BluePrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
                             }
                         }
-
-                        WhiteCard(
-                            cornerRadius = 18.dp,
-                            elevation = 6.dp,
-                            containerColor = Color.White.copy(alpha = 0.96f),
-                            contentPadding = PaddingValues(12.dp),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(10.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        if (live != null) {
+                            Text(
+                                "纬度 %.6f　经度 %.6f".format(Locale.US, live.latitude, live.longitude),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.testTag("live_coords"),
+                            )
+                            Text(
+                                "WGS-84 · 精度 ±%.1f m · 第 %d 次采样".format(Locale.US, live.accuracy, recorder.rawPointCount),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CampusColors.TextSecondary,
+                            )
+                            if (recorder.canResetStart) {
+                                TextButton(onClick = recorder::resetStart) { Text("用当前位置重设起点") }
+                            }
+                        }
+                        if (fallback) {
+                            Text("底图加载超时，已切换到${viewMode.label}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        recorder.message?.let {
+                            Text(
+                                text = it,
+                                color = CampusColors.CoralError,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        if (!recorder.recording) {
+                            Button(
+                                enabled = !recorder.saving,
+                                modifier = Modifier.fillMaxWidth().height(46.dp).testTag("start_trip"),
+                                onClick = {
+                                    if (LocationTracker.hasFineLocationPermission(context)) {
+                                        startRecording()
+                                    } else {
+                                        permissionLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                            ),
+                                        )
+                                    }
+                                },
                             ) {
-                                Surface(
-                                    modifier = Modifier.size(36.dp),
-                                    shape = CircleShape,
-                                    color = if (recorder.recording) CampusColors.CoralSoft else CampusColors.BlueSoft,
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        CampusIcon(
-                                            kind = if (recorder.recording) CampusIconKind.LOCATION else CampusIconKind.PLAY,
-                                            tint = if (recorder.recording) CampusColors.CoralError else CampusColors.BluePrimary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = statusText,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = CampusColors.TextPrimary,
-                                    )
-                                    Text(
-                                        text = "里程 ${"%.1f".format(activeDistance)} m · 有效点 $validCount · 已过滤噪点 $filteredCount",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = CampusColors.TextSecondary,
-                                        modifier = Modifier.testTag("trip_metrics"),
-                                    )
-                                }
-                                if (selectedTripId != null) {
-                                    Surface(
-                                        onClick = { selectedTripId = null },
-                                        shape = RoundedCornerShape(50),
-                                        color = CampusColors.BlueSoft,
-                                        modifier = Modifier.testTag("back_live_trip"),
-                                    ) {
-                                        Text(
-                                            text = "返回实时",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = CampusColors.BluePrimary,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        )
-                                    }
-                                }
+                                CampusIcon(CampusIconKind.PLAY, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("开始记录", fontWeight = FontWeight.Bold)
                             }
-
-                            recorder.message?.let {
-                                Text(
-                                    text = it,
-                                    color = CampusColors.CoralError,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-
-                            if (!recorder.recording) {
-                                Button(
-                                    enabled = !recorder.saving,
-                                    shape = RoundedCornerShape(50),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = CampusColors.BluePrimary,
-                                        contentColor = Color.White,
-                                    ),
-                                    modifier = Modifier.fillMaxWidth().height(46.dp).testTag("start_trip"),
-                                    onClick = {
-                                        if (LocationTracker.hasFineLocationPermission(context)) {
-                                            startRecording()
-                                        } else {
-                                            permissionLauncher.launch(
-                                                arrayOf(
-                                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                                ),
-                                            )
+                        } else {
+                            Button(
+                                enabled = !recorder.saving,
+                                colors = ButtonDefaults.buttonColors(containerColor = CampusColors.CoralError),
+                                modifier = Modifier.fillMaxWidth().height(46.dp).testTag("stop_save_trip"),
+                                onClick = {
+                                    scope.launch {
+                                        recorder.stopAndSave(context, tripDao) { savedId ->
+                                            selectedTripId = savedId
                                         }
-                                    },
-                                ) {
-                                    CampusIcon(CampusIconKind.PLAY, tint = Color.White, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("开始记录", fontWeight = FontWeight.Bold)
-                                }
-                            } else {
-                                Button(
-                                    enabled = !recorder.saving,
-                                    shape = RoundedCornerShape(50),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = CampusColors.CoralError,
-                                        contentColor = Color.White,
-                                    ),
-                                    modifier = Modifier.fillMaxWidth().height(46.dp).testTag("stop_save_trip"),
-                                    onClick = {
-                                        scope.launch {
-                                            recorder.stopAndSave(context, tripDao) { savedId ->
-                                                selectedTripId = savedId
-                                            }
-                                        }
-                                    },
-                                ) {
-                                    CampusIcon(CampusIconKind.CHECK, tint = Color.White, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("结束并保存", fontWeight = FontWeight.Bold)
-                                }
+                                    }
+                                },
+                            ) {
+                                CampusIcon(CampusIconKind.CHECK, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("结束并保存", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -427,7 +475,7 @@ fun InspectionTripScreen(
                 item {
                     WhiteCard {
                         Text(
-                            text = "暂无已保存的巡检轨迹，点击地图上方「开始记录」体验 GPS 连续采点。",
+                            text = "结束并保存后，可在这里回看巡检路线。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = CampusColors.TextSecondary,
                         )

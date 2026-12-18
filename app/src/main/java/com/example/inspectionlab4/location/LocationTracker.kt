@@ -105,14 +105,12 @@ fun ObserveGpsUpdates(
 
                 fun registerListener() {
                     try {
-                        val provider = if (manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                            LocationManager.GPS_PROVIDER
-                        } else {
-                            LocationManager.NETWORK_PROVIDER
+                        if (!manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                            currentOnError("请在系统设置中开启 GPS 定位")
                         }
                         manager.requestLocationUpdates(
-                            provider,
-                            1000L,
+                            LocationManager.GPS_PROVIDER,
+                            0L,
                             0f,
                             listener,
                             Looper.getMainLooper(),
@@ -126,7 +124,6 @@ fun ObserveGpsUpdates(
                     runCatching { manager.removeUpdates(listener) }
                 }
 
-                registerListener()
                 val lifecycleOwner = context as? LifecycleOwner
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
@@ -135,7 +132,7 @@ fun ObserveGpsUpdates(
                         else -> Unit
                     }
                 }
-                lifecycleOwner?.lifecycle?.addObserver(observer)
+                if (lifecycleOwner == null) registerListener() else lifecycleOwner.lifecycle.addObserver(observer)
 
                 onDispose {
                     lifecycleOwner?.lifecycle?.removeObserver(observer)
