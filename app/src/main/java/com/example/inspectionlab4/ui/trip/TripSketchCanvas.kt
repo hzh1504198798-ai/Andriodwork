@@ -1,14 +1,9 @@
 package com.example.inspectionlab4.ui.trip
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,137 +11,144 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.inspectionlab4.data.db.InspectionRecord
 import com.example.inspectionlab4.data.db.InspectionTripPoint
 import com.example.inspectionlab4.data.model.InspectionResultType
+import com.example.inspectionlab4.location.RawGpsSample
+import com.example.inspectionlab4.location.TrackFilter
+import com.example.inspectionlab4.location.deviceLocation
 import kotlin.math.cos
 
-/**
- * 纯 Compose Canvas 离线轨迹示意画布（无网或瓦片受限时的 100% 兜底视图）。
- */
+private val routeBlue = Color(0xFF1555C5)
+private val checkInOrange = Color(0xFFAF450B)
+
+private fun DrawScope.pin(center: Offset, color: Color, radius: Float) {
+    drawCircle(Color.White, radius + 2.dp.toPx(), center)
+    drawCircle(color, radius, center)
+}
+
 @Composable
 fun TripSketchCanvas(
     points: List<InspectionTripPoint>,
     checkInRecords: List<InspectionRecord>,
     showCheckIns: Boolean,
     modifier: Modifier = Modifier,
+    live: RawGpsSample? = null,
+    recording: Boolean = false,
+    history: Boolean = false,
+    startedAt: Long? = null,
+    endedAt: Long? = null,
 ) {
-    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-    val trackBlue = Color(0xFF164BB8)
-    val startGreen = Color(0xFF1E8E3E)
-    val abnormalRed = Color(0xFFB3261E)
-    val normalTeal = Color(0xFF006A6A)
-    val bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-
-    val visibleCheckIns = if (showCheckIns) {
+    val records = if (showCheckIns) {
         checkInRecords.filter { it.latitude != null && it.longitude != null }
-    } else {
-        emptyList()
+    } else emptyList()
+    // 预设设备的打卡顺序仅用于示意，独立于 GPS 采样和里程。
+    val visits = records.filter {
+        (!history || startedAt != null) &&
+            (startedAt == null || it.recordedAt >= startedAt) &&
+            (endedAt == null || it.recordedAt <= endedAt) &&
+        deviceLocation(it.taskId) == (it.latitude to it.longitude)
+    }.sortedWith(compareBy<InspectionRecord> { it.recordedAt }.thenBy { it.id })
+    val showVisits = points.size < 2 && visits.any { it.taskId != visits.first().taskId }
+    val route = points.map { it.latitude to it.longitude }
+    val last = points.lastOrNull()
+    val current = live?.takeIf {
+        recording && last != null && it.accuracy <= TrackFilter.MAX_ACCURACY_METERS &&
+            it.recordedAt >= last.recordedAt &&
+            TrackFilter.haversineMeters(last.latitude, last.longitude, it.latitude, it.longitude) < TrackFilter.MIN_DISTANCE_METERS
+    }
+    val bounds = when {
+        showVisits -> visits.map { it.latitude!! to it.longitude!! }
+        route.isNotEmpty() -> route
+        !recording && !history -> records.map { it.latitude!! to it.longitude!! }
+        else -> emptyList()
+    }
+    val caption = when {
+        route.size >= 2 -> if (recording) "绿点起点 · 蓝线 GPS 路线 · 蓝点当前位置" else "绿点起点 · 蓝线 GPS 路线 · 蓝点终点"
+        showVisits -> "橙色虚线 · 按时间连接设备打卡点"
+        recording && route.isEmpty() -> "正在等待 GPS 定位"
+        recording -> "已定位起点，移动至少 3 米后显示路线"
+        history && route.size == 1 -> "这次记录只有一个有效定位点"
+        history -> "正在读取轨迹"
+        else -> "点击开始记录，移动后查看 GPS 路线"
     }
 
-    Box(modifier.background(bgColor)) {
-        Canvas(Modifier.fillMaxSize()) {
-            val cols = 6
-            val rows = 6
-            for (i in 1 until cols) {
-                val x = size.width * i / cols
-                drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
+    Box(modifier.background(Color(0xFFF5F8FC)).testTag("offline_route")) {
+        Canvas(Modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp, top = 65.dp, bottom = 48.dp)) {
+            val grid = Color(0xFFDDE6F1)
+            val step = 24.dp.toPx()
+            for (i in 0..(size.width / step).toInt()) {
+                drawLine(grid, Offset(i * step, 0f), Offset(i * step, size.height))
             }
-            for (j in 1 until rows) {
-                val y = size.height * j / rows
-                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+            for (i in 0..(size.height / step).toInt()) {
+                drawLine(grid, Offset(0f, i * step), Offset(size.width, i * step))
             }
+            if (bounds.isEmpty()) return@Canvas
 
-            val allCoords = buildList {
-                points.forEach { add(it.latitude to it.longitude) }
-                visibleCheckIns.forEach { add(it.latitude!! to it.longitude!!) }
-            }
-            if (allCoords.isEmpty()) return@Canvas
-
-            val refLat = allCoords.first().first
-            val lonScale = cos(Math.toRadians(refLat)).coerceAtLeast(0.2)
-            val xs = allCoords.map { it.second * lonScale }
-            val ys = allCoords.map { it.first }
-            val minX = xs.min()
-            val maxX = xs.max()
-            val minY = ys.min()
-            val maxY = ys.max()
-            val spanX = maxX - minX
-            val spanY = maxY - minY
-
-            val padX = 28.dp.toPx()
-            val padTop = 82.dp.toPx()
-            val padBottom = 160.dp.toPx()
-            val drawW = (size.width - padX * 2).coerceAtLeast(1f)
-            val drawH = (size.height - padTop - padBottom).coerceAtLeast(1f)
-
-            fun project(lat: Double, lon: Double): Offset {
-                val xRatio = if (spanX < 1e-6) 0.5f else ((lon * lonScale - minX) / spanX).toFloat()
-                val yRatio = if (spanY < 1e-6) 0.5f else ((lat - minY) / spanY).toFloat()
-                return Offset(
-                    x = padX + xRatio * drawW,
-                    y = padTop + (1f - yRatio) * drawH,
-                )
-            }
-
-            if (points.isNotEmpty()) {
-                val offsets = points.map { project(it.latitude, it.longitude) }
-                if (offsets.size >= 2) {
-                    val route = Path().apply {
-                        moveTo(offsets.first().x, offsets.first().y)
-                        offsets.drop(1).forEach { lineTo(it.x, it.y) }
-                    }
-                    drawPath(
-                        path = route,
-                        color = trackBlue,
-                        style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
-                }
-                drawCircle(startGreen, radius = 7.dp.toPx(), center = offsets.first())
-                if (offsets.size > 1) {
-                    drawCircle(trackBlue, radius = 6.dp.toPx(), center = offsets.last())
-                }
-            }
-
-            visibleCheckIns.forEach { record ->
-                val center = project(record.latitude!!, record.longitude!!)
-                val isAbnormal = record.resultType == InspectionResultType.ABNORMAL.name ||
-                    record.resultType == InspectionResultType.RECHECK_STILL_ABNORMAL.name
-                drawCircle(
-                    color = if (isAbnormal) abnormalRed else normalTeal,
-                    radius = 6.dp.toPx(),
-                    center = center,
-                )
-            }
-        }
-
-        if (points.isEmpty() && visibleCheckIns.isEmpty()) {
-            Text(
-                "暂无轨迹点，点击「开始记录」并通过模拟器发送 GPS 路线",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.Center).padding(16.dp),
+            // 统一两轴的米制比例，短距离留出移动空间，远处的打卡点不参与路线缩放。
+            val north = bounds.maxOf { it.first }
+            val south = bounds.minOf { it.first }
+            val east = bounds.maxOf { it.second }
+            val west = bounds.minOf { it.second }
+            val midLat = (north + south) / 2
+            val midLon = (east + west) / 2
+            val metersLat = 111195.0
+            val metersLon = metersLat * cos(Math.toRadians(midLat))
+            val scale = minOf(
+                size.width / ((east - west) * metersLon).coerceAtLeast(24.0),
+                size.height / ((north - south) * metersLat).coerceAtLeast(24.0),
             )
-        } else {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = Color.White.copy(alpha = 0.88f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 12.dp, top = 50.dp),
-            ) {
-                Text(
-                    "绿点:起点  蓝线:轨迹  红/青点:设备打卡",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
+            fun project(lat: Double, lon: Double) = Offset(
+                center.x + ((lon - midLon) * metersLon * scale).toFloat(),
+                center.y - ((lat - midLat) * metersLat * scale).toFloat(),
+            )
+            if (showVisits) {
+                val path = Path()
+                visits.forEachIndexed { index, record ->
+                    val p = project(record.latitude!!, record.longitude!!)
+                    if (index == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+                }
+                drawPath(path, checkInOrange, style = Stroke(
+                    width = 3.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx())),
+                ))
             }
+            val visibleRecords = if (showVisits) visits else records
+            visibleRecords.forEach { record ->
+                val p = project(record.latitude!!, record.longitude!!)
+                if (p.x !in 0f..size.width || p.y !in 0f..size.height) return@forEach
+                val abnormal = record.resultType == InspectionResultType.ABNORMAL.name ||
+                    record.resultType == InspectionResultType.RECHECK_STILL_ABNORMAL.name
+                pin(p, if (abnormal) Color(0xFFB3261E) else Color(0xFF00756F), 5.dp.toPx())
+            }
+            if (route.isEmpty() || showVisits) return@Canvas
+            val offsets = route.map { project(it.first, it.second) }
+            if (offsets.size >= 2) {
+                val path = Path()
+                offsets.forEachIndexed { index, p ->
+                    if (index == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+                }
+                drawPath(path, routeBlue, style = Stroke(
+                    width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round,
+                ))
+            }
+            pin(offsets.first(), Color(0xFF008150), 8.dp.toPx())
+            val position = current?.let { project(it.latitude, it.longitude) } ?: offsets.last()
+            if (recording) drawCircle(routeBlue.copy(alpha = 0.15f), 12.dp.toPx(), position)
+            if (recording || offsets.size > 1) pin(position, routeBlue, 5.dp.toPx())
         }
+        Text(
+            text = caption,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color(0xFF263D5C),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 9.dp),
+        )
     }
 }
